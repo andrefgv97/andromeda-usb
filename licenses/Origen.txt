@@ -6,4 +6,4 @@ Archivos originales del proyecto
 system_files/usr/share/icons/hicolor/scalable/apps/andromeda-logo.svg
 system_files/usr/share/pixmaps/andromeda-logo.png
 
-La app incluye los dos gráficos y genera los tamaños de icono para Windows a partir del PNG.
+La app incluye los dos gráficos y genera los tamaños de icono para Windows y macOS a partir del PNG.

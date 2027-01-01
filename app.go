@@ -22,6 +22,10 @@ type update struct {
 }
 
 type view struct {
+	Arch     string `json:"arch"`
+	Platform string `json:"platform"`
+	NoFolder bool   `json:"noFolder"`
+	Updater  string `json:"updater"`
 	update
 	Manifest  release.Manifest `json:"iso"`
 	Dir       string           `json:"dir"`
@@ -43,7 +47,7 @@ type job struct {
 }
 
 type platform struct {
-	latest   func(context.Context) (release.Manifest, error)
+	latest   func(context.Context, string) (release.Manifest, error)
 	download func(context.Context, release.Manifest, string, func(string, int64, int64)) (string, error)
 	list     func() ([]usb.Device, error)
 	write    func(job, func(string, int64, int64)) error
@@ -66,6 +70,10 @@ func (a *app) snapshot() view {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.v
+}
+
+func (v view) selected() bool {
+	return release.Supported(v.Arch) && v.Arch == v.Manifest.Architecture && v.Manifest.File != ""
 }
 
 func (v view) writing() bool {
@@ -166,7 +174,18 @@ func (a *app) action(cmd, arg string) error {
 		return errBusy
 	}
 	switch cmd {
-	case "latest":
+	case "latest", "selectISO":
+		arch := v.Arch
+		if cmd == "selectISO" {
+			arch = arg
+		} else if arch == "" {
+			arch = release.X86
+		}
+		if !release.Supported(arch) {
+			return errors.New("elige una ISO x86_64 o ARM64")
+		}
+		// Invalidate verification and the write target before starting any I/O.
+		v.Arch = arch
 		v.Ready = false
 		v.Manifest = release.Manifest{}
 		v.Target = usb.Device{}
@@ -174,7 +193,10 @@ func (a *app) action(cmd, arg string) error {
 		v.Error = ""
 		a.detectLocked()
 		go func() {
-			m, err := a.os.latest(context.Background())
+			m, err := a.os.latest(context.Background(), arch)
+			if err == nil && (m.Architecture != arch || m.File == "") {
+				err = errors.New("la publicación no coincide con la arquitectura elegida")
+			}
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			v.update = update{Phase: "idle"}
@@ -210,7 +232,7 @@ func (a *app) action(cmd, arg string) error {
 		return a.os.open(v.Dir)
 	case "download":
 		m, dir := v.Manifest, v.Dir
-		if m.File == "" || dir == "" {
+		if !v.selected() || dir == "" {
 			return errors.New("comprueba la versión y la carpeta de destino")
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -239,7 +261,7 @@ func (a *app) action(cmd, arg string) error {
 			v.Error = err.Error()
 		}()
 	case "write":
-		if v.Phase != "idle" || !v.Ready || v.Scanning || v.Manifest.File == "" {
+		if v.Phase != "idle" || !v.Ready || v.Scanning || !v.selected() {
 			return errors.New("verifica primero la ISO y elige la memoria USB")
 		}
 		d, err := findDevice(v.Devices, arg, v.Manifest.Size)

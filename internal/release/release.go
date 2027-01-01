@@ -1,4 +1,4 @@
-// Package release downloads the published PC installer from andrefgv97/andromeda-linux.
+// Package release downloads the published installers from andrefgv97/andromeda-linux.
 package release
 
 import (
@@ -15,6 +15,9 @@ import (
 )
 
 const (
+	X86 = "x86_64"
+	ARM = "aarch64"
+
 	repo        = "andrefgv97/andromeda-linux"
 	latestURL   = "https://api.github.com/repos/" + repo + "/releases/latest"
 	downloadURL = "https://github.com/" + repo + "/releases/download/v"
@@ -40,13 +43,16 @@ type Part struct {
 var versionPattern = regexp.MustCompile(`^[0-9]{1,8}(\.[0-9]{1,8}){1,3}$`)
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func baseName(version string) string { return "andromeda-linux-" + version + "-x86_64" }
+// Supported accepts only the exact architecture identifiers used by the publisher.
+func Supported(arch string) bool { return arch == X86 || arch == ARM }
+
+func baseName(version, arch string) string { return "andromeda-linux-" + version + "-" + arch }
 
 func (m Manifest) validate() error {
-	if !versionPattern.MatchString(m.Version) || m.Name != "Andromeda Linux" || m.Architecture != "x86_64" ||
-		m.File != baseName(m.Version)+".iso" || !digestPattern.MatchString(m.SHA256) ||
+	if !versionPattern.MatchString(m.Version) || m.Name != "Andromeda Linux" || !Supported(m.Architecture) ||
+		m.File != baseName(m.Version, m.Architecture)+".iso" || !digestPattern.MatchString(m.SHA256) ||
 		m.Size <= 0 || m.Size > 128<<30 || len(m.Parts) < 1 || len(m.Parts) > 99 {
-		return errors.New("el manifiesto de Andromeda Linux x86_64 no es válido")
+		return errors.New("el manifiesto de Andromeda Linux no es válido")
 	}
 	var n int64
 	for i, p := range m.Parts {
@@ -68,7 +74,7 @@ type asset struct {
 }
 
 func (a asset) matches(size int64, sum string) bool {
-	return a.Size == size && (a.Digest == "" || a.Digest == "sha256:"+sum)
+	return a.Size == size && a.Digest == "sha256:"+sum
 }
 
 var errRateLimit = errors.New("GitHub ha limitado las solicitudes")
@@ -91,7 +97,7 @@ func request(ctx context.Context, url, byteRange string) (*http.Response, error)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Andromeda-USB/1.0")
+	req.Header.Set("User-Agent", "Andromeda-USB/1.1")
 	if byteRange != "" {
 		req.Header.Set("Range", "bytes="+byteRange)
 		req.Header.Set("Accept-Encoding", "identity")
@@ -127,11 +133,15 @@ func metadata(ctx context.Context, url string) ([]byte, error) {
 	return b, nil
 }
 
-// Latest pins every part to the same release, even if another is published mid-download.
-func Latest(ctx context.Context) (Manifest, error) {
+// Latest pins the requested architecture and release before any parts are fetched.
+// A missing architecture is an error, even if the release contains another ISO.
+func Latest(ctx context.Context, arch string) (Manifest, error) {
+	var zero Manifest
+	if !Supported(arch) {
+		return zero, errors.New("elige la arquitectura x86_64 o aarch64")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	var zero Manifest
 	b, err := metadata(ctx, latestURL)
 	if err != nil {
 		return zero, err
@@ -153,16 +163,17 @@ func Latest(ctx context.Context) (Manifest, error) {
 		}
 		assets[a.Name] = a
 	}
-	name := baseName(v) + ".json"
+	name := baseName(v, arch) + ".json"
 	if _, ok := assets[name]; !ok {
-		return zero, errors.New("la última publicación no incluye el manifiesto x86_64")
+		return zero, fmt.Errorf("la última publicación no incluye el manifiesto %s", arch)
 	}
 	b, err = metadata(ctx, downloadURL+v+"/"+name)
 	if err != nil {
 		return zero, err
 	}
 	var m Manifest
-	if !assets[name].matches(int64(len(b)), fmt.Sprintf("%x", sha256.Sum256(b))) || json.Unmarshal(b, &m) != nil || m.Version != v {
+	if !assets[name].matches(int64(len(b)), fmt.Sprintf("%x", sha256.Sum256(b))) ||
+		json.Unmarshal(b, &m) != nil || m.Version != v || m.Architecture != arch {
 		return zero, errors.New("el manifiesto no coincide con la publicación en GitHub")
 	}
 	if err = m.validate(); err != nil {

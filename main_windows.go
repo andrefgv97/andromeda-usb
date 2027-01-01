@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -20,8 +18,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-//go:embed ui/* licenses/*
-var assets embed.FS
 var shell = windows.NewLazySystemDLL("shell32.dll")
 var user32 = windows.NewLazySystemDLL("user32.dll")
 
@@ -84,27 +80,6 @@ func download(ctx context.Context, m release.Manifest, dir string, cb func(strin
 		}
 	}
 	return release.Download(ctx, m, dir, cb)
-}
-
-func content(path string) string {
-	data, err := assets.ReadFile(path)
-	if err != nil {
-		panic(err)
-	}
-	return string(data)
-}
-func document(token string) string {
-	encode := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(content(s))) }
-	return strings.NewReplacer("@@TOKEN@@", token, "@@GALAXY@@", encode("ui/galaxy.jpg"), "@@LOGO@@", encode("ui/logo.svg"),
-		"@@CSS@@", content("ui/styles.css"), "@@JS@@", content("ui/main.js")).Replace(content("ui/index.html"))
-}
-func notices() string {
-	names, _ := assets.ReadDir("licenses")
-	var all strings.Builder
-	for _, n := range names {
-		fmt.Fprintf(&all, "%s\n\n%s\n\n", n.Name(), content("licenses/"+n.Name()))
-	}
-	return all.String()
 }
 
 // Guard the normal close button while the writer owns the USB. Notifications
@@ -180,7 +155,7 @@ func desktop() error {
 	defer browser.Destroy()
 	browser.SetSize(minW, minH, webview.HintMin)
 	hwnd := windows.HWND(uintptr(browser.Window()))
-	a := &app{v: view{Dir: dir}, os: platform{
+	a := &app{v: view{Dir: dir, Arch: release.X86, Platform: runtime.GOOS}, os: platform{
 		latest: release.Latest, download: download, list: usb.List,
 		folder: func() (string, error) { return chooseDir(hwnd) },
 		open: func(path string) error {
@@ -211,6 +186,8 @@ func desktop() error {
 	}); err != nil {
 		return err
 	}
+	stopUpdates := a.checkUpdates()
+	defer stopUpdates()
 	_ = a.action("latest", "")
 	_ = a.action("refresh", "")
 	browser.SetHtml(document(token))

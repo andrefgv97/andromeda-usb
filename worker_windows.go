@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,12 +25,6 @@ const pipePrefix = `\\.\pipe\AndromedaUSB-`
 type notice struct {
 	update
 	Error string
-}
-
-func nonce() string {
-	var b [24]byte
-	rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }
 
 type shellInfo struct {
@@ -156,7 +148,7 @@ func sameExecutable(h windows.Handle) bool {
 func validJob(j job) bool {
 	return regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.ID) &&
 		regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(j.Hash) &&
-		regexp.MustCompile(`^andromeda-linux-[0-9]+(\.[0-9]+){1,3}-x86_64\.iso$`).MatchString(filepath.Base(j.Path)) &&
+		validImageName(filepath.Base(j.Path)) &&
 		filepath.Clean(j.Path) == j.Path && fixedPath(j.Path) && j.Size > 0 && j.Size <= 128<<30 && j.Size%512 == 0
 }
 
@@ -212,6 +204,7 @@ func worker(token string) error {
 		letters = "sin letra de unidad"
 	}
 	question := fmt.Sprintf("¿Borrar todo el contenido de esta memoria USB?\n\nDisco %d  ·  %s  ·  %.1f GB\n%s\nIdentificador: %s\n\nSe grabará %s.\nComprueba el modelo y el tamaño. Esta acción no se puede deshacer.", dev.Number, letters, float64(dev.Size)/1e9, dev.Name, strings.ToUpper(dev.ID[:8]), filepath.Base(j.Path))
+	question += targetWarning(j.Path)
 	if box(question, windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND) != 6 {
 		return finish("cancelled", nil)
 	}

@@ -1,0 +1,149 @@
+name: Empaquetar Andromeda USB 1.1.0
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit completo que debe señalar v1.1.0
+        type: string
+        required: true
+      sha256_windows:
+        description: SHA-256 de AndromedaUSB.exe verificado antes del empaquetado
+        type: string
+        required: true
+
+concurrency:
+  group: andromeda-usb-paquetes-1.1.0
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: v1.1.0
+  COMMIT: ${{ inputs.commit }}
+  SHA_EXE: ${{ inputs.sha256_windows }}
+  CGO_ENABLED: '0'
+  GOTOOLCHAIN: local
+
+jobs:
+  mac:
+    if: github.ref == 'refs/heads/main' && github.repository == 'andrefgv97/andromeda-usb'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Verificar la etiqueta y obtener el empaquetador de esta ejecución
+        shell: bash
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$SHA_EXE" =~ ^[0-9a-f]{64}$ ]]
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" "$GITHUB_SHA"
+          test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"
+          git show "$GITHUB_SHA:.github/scripts/paquetes-1.1.0.py" > "$RUNNER_TEMP/paquetes.py"
+          git checkout --detach "$COMMIT"
+      - name: Preparar Go 1.26.12 para macOS
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          case "$(uname -m)" in
+            arm64) arch=arm64; sha=8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d ;;
+            x86_64) arch=amd64; sha=2fe7122cfcb50fd1e41e804402900c9ff142bd00aa9e4ffaa0de4f0340b0b5e6 ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o go.tar.gz "https://go.dev/dl/go1.26.12.darwin-$arch.tar.gz"
+          echo "$sha  go.tar.gz" | shasum -a 256 -c -
+          tar -xzf go.tar.gz
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=$RUNNER_TEMP/go" >> "$GITHUB_ENV"
+      - name: Probar, compilar y firmar los dos paquetes de macOS
+        shell: bash
+        run: |
+          go version
+          go mod download
+          go mod verify
+          go test ./...
+          for arch in amd64 arm64; do
+            GOOS=darwin GOARCH="$arch" go vet ./...
+            GOOS=darwin GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$RUNNER_TEMP/darwin-$arch" .
+          done
+          python3 "$RUNNER_TEMP/paquetes.py" mac "$RUNNER_TEMP" paquetes
+      - name: Transferir los dos ZIP con la firma ad hoc
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-1.1.0
+          path: paquetes/AndromedaUSB-1.1.0-macOS-*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  paquetes:
+    needs: mac
+    if: github.ref == 'refs/heads/main' && github.repository == 'andrefgv97/andromeda-usb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Verificar la misma etiqueta antes de compilar
+        shell: bash
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$SHA_EXE" =~ ^[0-9a-f]{64}$ ]]
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" "$GITHUB_SHA"
+          test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"
+          git show "$GITHUB_SHA:.github/scripts/paquetes-1.1.0.py" > "$RUNNER_TEMP/paquetes.py"
+          git checkout --detach "$COMMIT"
+      - name: Preparar Go 1.26.12 para Linux
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o go.tar.gz https://go.dev/dl/go1.26.12.linux-amd64.tar.gz
+          echo '625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f  go.tar.gz' | sha256sum -c -
+          tar -xzf go.tar.gz
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=$RUNNER_TEMP/go" >> "$GITHUB_ENV"
+      - name: Probar y compilar Windows y Linux
+        shell: bash
+        run: |
+          go version
+          go mod download
+          go mod verify
+          go generate .
+          go test ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w -H=windowsgui' -o "$RUNNER_TEMP/AndromedaUSB.exe" .
+          echo "$SHA_EXE  $RUNNER_TEMP/AndromedaUSB.exe" | sha256sum -c -
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go vet ./...
+            GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$RUNNER_TEMP/linux-$arch" .
+          done
+      - name: Recuperar los ZIP de macOS de esta misma ejecución
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-1.1.0
+          path: paquetes
+          digest-mismatch: error
+      - name: Empaquetar los binarios, la guía, las licencias y el código fuente
+        shell: bash
+        run: |
+          python3 "$RUNNER_TEMP/paquetes.py" finalizar "$RUNNER_TEMP" paquetes
+          cd paquetes
+          sha256sum -c AndromedaUSB-SHA256.txt
+          cat AndromedaUSB-SHA256.txt
+      - name: Adjuntar los ocho archivos únicamente al borrador vacío
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --depth=1 origin "refs/tags/$TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$COMMIT"
+          release_id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
+              select(length == 1) | .[0] | select(.draft and (.assets | length == 0)) | .id')
+          test -n "$release_id"
+          gh release upload "$TAG" paquetes/* --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" |
+            jq -e --arg tag "$TAG" '.draft and .tag_name == $tag and (.assets | length == 8)'

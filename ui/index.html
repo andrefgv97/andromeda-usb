@@ -11,6 +11,9 @@
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .5-1 1-1 2M12 17h.01"/></symbol>
+ <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13.5" rx="2"/><path d="M12 17.5V21M8 21h8"/></symbol>
+ <symbol id="vm" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12L3 7m9 5 9-5M7.5 4.5l9 5"/></symbol>
+ <symbol id="quitIcon" viewBox="0 0 24 24"><path d="M12 2v10m-5-7a9 9 0 1 0 10 0"/></symbol>
  <symbol id="disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3"/><path d="M5.8 11.4a6 6 0 0 1 5.5-5.5M18.2 12.6a6 6 0 0 1-5.5 5.5"/></symbol>
  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Zm0-9h20"/></symbol>
  <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3m7 4h-3m3 6h-3m-4 7v-3m-6 3v-3m-7-4h3m-3-6h3"/></symbol>
@@ -31,22 +34,33 @@
 <div class="page">
 <header>
  <img src="data:image/svg+xml;base64,@@LOGO@@" width="34" height="34" alt=""><b>Andromeda <span>USB</span></b>
- <nav><button id="source"><svg><use href="#github"/></svg>GitHub</button><span></span><button id="guide"><svg><use href="#help"/></svg>Ayuda</button></nav>
+ <nav><button id="source"><svg><use href="#github"/></svg>GitHub</button><span></span><button id="guide"><svg><use href="#help"/></svg>Ayuda</button><span class="quitLink" hidden></span><button id="quit" hidden><svg><use href="#quitIcon"/></svg>Salir</button></nav>
 </header>
 <main>
+ <div id="updater" role="status" aria-live="polite" hidden><svg><use href="#refresh"/></svg><span id="updateText"></span></div>
  <section class="hero">
   <img alt="" src="data:image/jpeg;base64,@@GALAXY@@" draggable="false">
   <div class="caption"><span class="dot"></span><span id="channel">Consultando GitHub…</span></div>
   <div class="title"><h1>Andromeda Linux</h1><span id="version" hidden></span></div>
-  <div class="meta"><svg><use href="#chip"/></svg>x86_64 <i></i> Intel / AMD <span id="weight" hidden></span></div>
+  <div class="meta"><svg><use href="#chip"/></svg><span id="architecture"></span><span id="weight" hidden></span><span id="parts" hidden></span></div>
  </section>
  <section class="config" id="config">
   <div class="item">
    <span class="tile"><svg><use href="#disc"/></svg></span>
    <div class="field">
-    <div class="label"><h2>Imagen ISO</h2><span class="validated" id="validated" hidden><svg><use href="#check"/></svg>Verificada</span>
+    <div class="label"><h2 id="kind">Tipo de ISO</h2><span class="validated" id="validated" hidden><svg><use href="#check"/></svg>Verificada</span>
     <button class="link" id="details">Ver detalles</button></div>
-    <div class="path"><svg><use href="#folder"/></svg><span id="dir"></span>
+    <fieldset id="types" aria-labelledby="kind" disabled>
+     <label>
+      <input type="radio" id="pc" name="arch" value="x86_64" checked>
+      <span class="plate"><svg><use href="#screen"/></svg><span><b>PC · x86_64</b><small>Gráficos Intel o AMD</small></span><i></i></span>
+     </label>
+     <label>
+      <input type="radio" id="arm" name="arch" value="aarch64">
+      <span class="plate"><svg><use href="#vm"/></svg><span><b>ARM64 · aarch64</b><small>Máquinas virtuales ARM</small></span><i></i></span>
+     </label>
+    </fieldset>
+    <div class="path" role="group" aria-label="Carpeta de descarga"><svg><use href="#folder"/></svg><span id="dir"></span>
      <button class="secondary" id="change">Cambiar</button></div>
    </div>
   </div>
@@ -63,8 +77,8 @@
   <div class="seal"><svg><use href="#check"/></svg></div>
   <h2>Tu USB de arranque está lista</h2>
   <p id="completed"></p>
-  <p>Si Windows te pide formatear la USB, elige <b>Cancelar</b>. Expúlsala con seguridad y selecciónala en el menú de arranque del PC.</p>
-  <button class="link" id="next">Cómo arrancar el instalador <svg><use href="#arrow"/></svg></button>
+  <p>Si el sistema te pide formatear la USB, elige <b>Cancelar</b>. Expúlsala con seguridad. <span id="afterWrite"></span></p>
+  <button class="link" id="next"><span id="nextLabel">Cómo arrancar el instalador</span> <svg><use href="#arrow"/></svg></button>
  </section>
  <div id="error" role="alert" hidden></div>
  <footer>
@@ -78,21 +92,24 @@
  </footer>
 </main>
 </div>
+<section id="closed" hidden role="status"><div class="seal"><svg><use href="#check"/></svg></div><h2>Sesión cerrada</h2><p>Ya puedes cerrar esta pestaña.</p></section>
 <dialog id="modal" aria-labelledby="dialogTitle">
  <div class="dialogTitle"><h2 id="dialogTitle"></h2><button id="dismiss" aria-label="Cerrar"><svg><use href="#close"/></svg></button></div>
  <div id="guideText" hidden>
   <ol>
-   <li><b>Descarga la ISO.</b> Usa una carpeta del disco interno. Si se interrumpe la descarga, vuelve a elegir la misma carpeta para reanudarla.</li>
-   <li><b>Selecciona una memoria USB de 16 GB o más.</b> Comprueba el modelo y la capacidad. Haz una copia de lo que quieras conservar y cierra los archivos abiertos en la unidad.</li>
-   <li><b>Graba y espera.</b> Windows te pedirá permisos de administrador. Confirma el borrado solo si la unidad coincide. Espera a que termine la verificación. Si Windows propone formatear la USB, cancela.</li>
-   <li><b>Arranca el PC desde la USB.</b> Abre su menú de arranque al encenderlo y elige la USB. En el menú de Andromeda elige «Comprobar la ISO e instalar Andromeda Linux».</li>
+   <li><b>Elige el tipo de ISO.</b> Usa x86_64 para un PC con gráficos Intel o AMD. Para una máquina virtual ARM64, elige aarch64.</li>
+   <li><b>Descarga la ISO en el disco interno.</b> La aplicación une las partes y comprueba el SHA-256. Para reanudar una descarga, elige el mismo tipo de ISO y la misma carpeta.</li>
+   <li id="armGuide" hidden><b>En un Mac con Apple silicon, usa una máquina virtual ARM64.</b> Monta la ISO verificada en la máquina virtual. No se admite la instalación directa en el Mac. Solo necesitas grabar una USB si vas a usar otro equipo ARM64 compatible.</li>
+   <li><b>Para grabar, elige una memoria USB de 16 GB o más.</b> Comprueba el modelo y la capacidad. Respalda los datos y cierra los archivos de la unidad.</li>
+   <li><b>Confirma el borrado.</b> El sistema pedirá permisos de administrador. Espera a que termine la verificación. Si te pide formatear la USB, cancela.</li>
+   <li id="pcGuide"><b>Arranca el PC desde la USB.</b> Abre el menú de arranque al encenderlo y elige la USB. Selecciona «Comprobar la ISO e instalar Andromeda Linux».</li>
   </ol>
-  <p class="caution">El instalador puede borrar el disco que selecciones en el PC. Revisa el destino y respalda tus archivos antes de instalar.</p>
-  <p class="small">¿No aparece tu USB? Pulsa Actualizar. Por seguridad solo se admiten memorias que Windows identifica como USB extraíbles con sectores lógicos de 512 bytes. Los discos externos fijos y las memorias sin un identificador de dispositivo quedan excluidos.</p>
-  <div class="credits"><span>Andromeda USB 1.0.0</span><button class="link" id="licenses">Créditos y licencias</button></div>
+  <p class="caution">El instalador puede borrar el disco que selecciones. Revisa el destino y respalda tus archivos antes de instalar.</p>
+  <p class="small">¿No aparece tu USB? Pulsa Actualizar. Por seguridad se excluyen los discos de sistema y las unidades que no se pueden identificar con certeza.</p>
+  <div class="credits"><span>Andromeda USB 1.1.0</span><button class="link" id="licenses">Créditos y licencias</button></div>
  </div>
  <div id="infoText" hidden>
-  <dl><dt>Archivo</dt><dd id="filename"></dd><dt>Origen</dt><dd>andrefgv97/andromeda-linux · GitHub Releases</dd><dt>Tamaño de la ISO</dt><dd id="size"></dd><dt>SHA-256 de la publicación</dt><dd id="checksum"></dd></dl>
+  <dl><dt>Tipo de ISO</dt><dd id="isoType"></dd><dt>Archivo</dt><dd id="filename"></dd><dt>Origen</dt><dd>andrefgv97/andromeda-linux · GitHub Releases</dd><dt>Tamaño de la ISO</dt><dd id="size"></dd><dt>SHA-256 de la publicación</dt><dd id="checksum"></dd></dl>
   <div class="detailsBtns"><button class="secondary" id="find">Buscar actualización</button><button id="online" class="link">Ver en GitHub <svg><use href="#ext"/></svg></button></div>
  </div>
  <div id="legalText" hidden><p>Logotipo de Andromeda Linux · andrefgv97/andromeda-linux, v1.0.2. Licencia Apache 2.0.</p><pre id="legal"></pre></div>

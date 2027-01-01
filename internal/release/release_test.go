@@ -16,7 +16,7 @@ import (
 
 func sum(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func example() Manifest {
-	name := baseName("1.2.3") + ".iso"
+	const name = "andromeda-linux-1.2.3-x86_64.iso"
 	return Manifest{
 		Name: "Andromeda Linux", Architecture: "x86_64", Version: "1.2.3", File: name, Size: 8, SHA256: sum("abcdefgh"),
 		Parts: []Part{{name + ".part01", 4, sum("abcd")}, {name + ".part02", 4, sum("efgh")}},
@@ -41,7 +41,7 @@ func response(status int, s string) *http.Response {
 
 func TestLatest(t *testing.T) {
 	m := example()
-	jsonName := baseName(m.Version) + ".json"
+	jsonName := baseName(m.Version, X86) + ".json"
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -61,23 +61,152 @@ func TestLatest(t *testing.T) {
 		}
 		return response(404, "")
 	})
-	got, err := Latest(t.Context())
+	got, err := Latest(t.Context(), X86)
 	if err != nil || got.SHA256 != m.SHA256 {
 		t.Fatal(got, err)
 	}
 	preview = true
-	if _, err = Latest(t.Context()); err == nil {
+	if _, err = Latest(t.Context(), X86); err == nil {
 		t.Fatal("accepted prerelease")
 	}
 	preview = false
 	assets[1].Digest = "sha256:" + sum("tamper")
-	if _, err = Latest(t.Context()); err == nil {
+	if _, err = Latest(t.Context(), X86); err == nil {
 		t.Fatal("accepted incorrect part digest")
 	}
 	assets[1].Digest = ""
+	if _, err = Latest(t.Context(), X86); err == nil {
+		t.Fatal("accepted missing part digest")
+	}
+	assets[1].Digest = "sha256:" + m.Parts[0].SHA256
 	assets[0].Digest = "sha256:" + sum("bad json")
-	if _, err = Latest(t.Context()); err == nil {
+	if _, err = Latest(t.Context(), X86); err == nil {
 		t.Fatal("accepted incorrect manifest digest")
+	}
+}
+
+// Use the 1.0.2 release layout with tiny, distinct payloads. Nothing is fetched
+// from the network, including when an asset for the selected target is absent.
+func releaseFiles(t *testing.T) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	for arch, data := range map[string]string{"x86_64": "1234", "aarch64": "abc"} {
+		base := "andromeda-linux-1.0.2-" + arch
+		m := Manifest{
+			Name: "Andromeda Linux", Version: "1.0.2", Architecture: arch,
+			File: base + ".iso", Size: int64(len(data)), SHA256: sum(data),
+		}
+		for i := range data {
+			name := fmt.Sprintf("%s.part%02d", m.File, i+1)
+			files[name] = data[i : i+1]
+			m.Parts = append(m.Parts, Part{name, 1, sum(files[name])})
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[base+".json"] = string(b)
+	}
+	return files
+}
+
+func serveRelease(t *testing.T, files map[string]string, selected string) {
+	t.Helper()
+	var assets []asset
+	for name, data := range files {
+		assets = append(assets, asset{name, int64(len(data)), "sha256:" + sum(data)})
+	}
+	body, err := json.Marshal(map[string]any{"tag_name": "v1.0.2", "assets": assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake(t, func(r *http.Request) *http.Response {
+		if r.UserAgent() != "Andromeda-USB/1.1" {
+			t.Errorf("unexpected user agent %q", r.UserAgent())
+		}
+		if r.URL.String() == latestURL {
+			return response(200, string(body))
+		}
+		name, ok := strings.CutPrefix(r.URL.String(), downloadURL+"1.0.2/")
+		data, exists := files[name]
+		if !ok || !exists || !strings.HasPrefix(name, "andromeda-linux-1.0.2-"+selected+".") {
+			t.Errorf("unexpected request for %s", r.URL)
+			return response(404, "")
+		}
+		return response(200, data)
+	})
+}
+
+func TestSelectArchitecture(t *testing.T) {
+	dir := t.TempDir()
+	for arch, data := range map[string]string{X86: "1234", ARM: "abc"} {
+		t.Run(arch, func(t *testing.T) {
+			serveRelease(t, releaseFiles(t), arch)
+			m, err := Latest(t.Context(), arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "andromeda-linux-1.0.2-" + arch + ".iso"
+			if !Supported(arch) || m.Architecture != arch || m.Version != "1.0.2" || m.File != want || len(m.Parts) != len(data) || m.SHA256 != sum(data) {
+				t.Fatalf("incorrect selection: %+v", m)
+			}
+			path, err := Download(t.Context(), m, dir, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || filepath.Base(path) != want || string(got) != data {
+				t.Fatal(path, string(got), err)
+			}
+		})
+	}
+}
+
+func TestRejectUnknownArchitectureBeforeRequest(t *testing.T) {
+	fake(t, func(r *http.Request) *http.Response {
+		t.Errorf("unexpected request for %s", r.URL)
+		return response(404, "")
+	})
+	for _, arch := range []string{"", "arm64", "ARM", "AARCH64", "amd64", "x86", " x86_64", "x86_64/../aarch64"} {
+		if _, err := Latest(t.Context(), arch); err == nil || Supported(arch) {
+			t.Errorf("accepted %q", arch)
+		}
+	}
+}
+
+func TestRejectCrossedAssets(t *testing.T) {
+	for selected, other := range map[string]string{X86: ARM, ARM: X86} {
+		for _, problem := range []string{"missing manifest", "swapped manifest", "mixed part", "swapped bytes", "wrong release"} {
+			t.Run(selected+"/"+problem, func(t *testing.T) {
+				files := releaseFiles(t)
+				base := "andromeda-linux-1.0.2-" + selected
+				alt := "andromeda-linux-1.0.2-" + other
+				name := base + ".json"
+				switch problem {
+				case "missing manifest":
+					delete(files, name)
+				case "swapped manifest":
+					// The other architecture's manifest is internally valid and
+					// all of its parts exist. It must still be rejected.
+					files[name] = files[alt+".json"]
+				case "mixed part":
+					files[name] = strings.Replace(files[name], base+".iso.part01", alt+".iso.part01", 1)
+				case "swapped bytes":
+					files[base+".iso.part01"] = files[alt+".iso.part01"]
+				case "wrong release":
+					files[name] = strings.ReplaceAll(files[name], "1.0.2", "1.0.1")
+					for n, data := range files {
+						if strings.HasPrefix(n, base+".iso.") {
+							files[strings.Replace(n, "1.0.2", "1.0.1", 1)] = data
+						}
+					}
+				}
+				serveRelease(t, files, selected)
+				if _, err := Latest(t.Context(), selected); err == nil {
+					t.Fatal("accepted", problem)
+				}
+			})
+		}
 	}
 }
 
