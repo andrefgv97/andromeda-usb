@@ -1,0 +1,53 @@
+name: Reproducir Andromeda USB 1.0.0
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  paquetes:
+    if: github.ref == 'refs/heads/main' && github.repository == 'andrefgv97/andromeda-usb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TAG: v1.0.0
+      COMMIT: 1f27f070605639f88d7742f83fa61b228b54615b
+      SHA_EXE: d35c746d909f6e76ca3f6e174f3cb2e187c7958e9a969b29d40e34c80160122a
+    steps:
+      - name: Obtener la etiqueta y el empaquetador
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/scripts/empaquetar.py" > "$RUNNER_TEMP/empaquetar.py"
+          test "$(git rev-parse "$TAG^{}")" = "$COMMIT"
+          git checkout --detach "$COMMIT"
+      - name: Preparar Go 1.26.12
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o go.tar.gz https://go.dev/dl/go1.26.12.linux-amd64.tar.gz
+          echo '625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f  go.tar.gz' | sha256sum -c -
+          tar -xzf go.tar.gz
+          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
+          echo "GOROOT=$RUNNER_TEMP/go" >> "$GITHUB_ENV"
+      - name: Probar, compilar y verificar el ejecutable
+        run: |
+          go version
+          go mod download
+          go mod verify
+          go generate .
+          go test ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+          mkdir paquetes
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -H=windowsgui" -o paquetes/AndromedaUSB.exe .
+          python3 "$RUNNER_TEMP/empaquetar.py" "$TAG" paquetes "$SHA_EXE"
+          cd paquetes
+          sha256sum -c AndromedaUSB-SHA256.txt
+          cat AndromedaUSB-SHA256.txt
+      - name: Adjuntar solo a un borrador vacío
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases" | jq -e --arg tag "$TAG" 'any(.[]; .tag_name == $tag and .draft and (.assets | length == 0))'
+          gh release upload "$TAG" paquetes/* --repo "$GITHUB_REPOSITORY"
