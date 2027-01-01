@@ -1,0 +1,8 @@
+/rsrc*.syso
+/*.exe
+/*.zip
+/*.iso
+*.partial
+/node_modules/
+/art/galaxy
+/art/*.jpg

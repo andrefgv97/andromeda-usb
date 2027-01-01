@@ -1,0 +1,9 @@
+Andromeda Linux · andrefgv97/andromeda-linux · v1.0.2
+https://github.com/andrefgv97/andromeda-linux/tree/v1.0.2
+Apache License, Version 2.0
+
+Archivos originales del proyecto
+system_files/usr/share/icons/hicolor/scalable/apps/andromeda-logo.svg
+system_files/usr/share/pixmaps/andromeda-logo.png
+
+La app incluye los dos gráficos y genera los tamaños de icono para Windows a partir del PNG.
